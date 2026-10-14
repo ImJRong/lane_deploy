@@ -1,36 +1,29 @@
 // ==================================================================
-//  C++ + ONNX Runtime + OpenCV 跑 YOLO 推理（性能测试版）
+//  C++ + OpenVINO + OpenCV 跑 YOLO 推理（性能测试版）
 //
-//  跟普通版流程完全一样，只多了一件事：
-//    把「预处理 → 推理 → 后处理」包进循环，跑 N 次，分三段测耗时。
-//
-//  测试分三段（部署岗叫「性能剖析 / profiling」）：
-//    ① 预处理    blobFromImage
-//    ② 推理      包 Tensor + session.Run   ← 通常是大头
-//    ③ 后处理    取结果 + 阈值过滤 + NMS
-//
-//  换模型测对比：改 MODEL_PATH（best.onnx ↔ best_int8.onnx）即可，其余不用动。
+//  跟 ONNX Runtime 版流程完全一样，只换了推理引擎。
+//  三段计时：① 预处理 ② 推理 ③ 后处理
 // ==================================================================
 
 #include <opencv2/opencv.hpp>
+#include <openvino/openvino.hpp>
 #include <iostream>
 #include <vector>
 #include <algorithm>
 #include <cstdio>
 #include <chrono>
-#include <onnxruntime_cxx_api.h>
 using namespace std;
 
-const char* IMAGE_PATH = "lane_81.jpg";
-//const char* MODEL_PATH = "best.onnx";       
-const char* MODEL_PATH = "best_int8.onnx";  
+const char* IMAGE_PATH = "test.jpg";  // 测试图片
+const char* MODEL_PATH = "best_int8.onnx";
+//const char* MODEL_PATH = "best_int8.onnx";
 
 const int INPUT_WIDTH  = 960;
 const int INPUT_HEIGHT = 960;
 
 // 性能测试参数
-const int WARMUP = 10;     // 前 几 轮热身：第一轮要建缓存/分配内存，比后面慢，不能算进平均
-const int LOOPS  = 50;    // 正式统计 50 轮
+const int WARMUP = 10;     // 前几轮热身：第一轮要建缓存/分配内存，比后面慢，不能算进平均
+const int LOOPS  = 50;     // 正式统计 50 轮
 
 const char* CLASS_NAMES[] = { "car", "person", "truck", "bus", "traffic light" };
 const int   NUM_CLASSES   = 5;
@@ -42,7 +35,6 @@ struct Detection{
     double score;
 };
 
-// 算两个框的重叠程度：交集面积 ÷ 并集面积（0~1）
 float iou(const Detection& a, const Detection& b) {
     float ax1 = a.cx - a.w/2, ay1 = a.cy - a.h/2, ax2 = a.cx + a.w/2, ay2 = a.cy + a.h/2;
     float bx1 = b.cx - b.w/2, by1 = b.cy - b.h/2, bx2 = b.cx + b.w/2, by2 = b.cy + b.h/2;
@@ -57,7 +49,6 @@ float iou(const Detection& a, const Detection& b) {
     return inter_area / union_area;
 }
 
-// 给 sort 用：分数高的排前面
 bool compareScore(const Detection& a, const Detection& b) {
     return a.score > b.score;
 }
@@ -78,17 +69,16 @@ int main() {
 
         // ==========================================================
         //  2. 加载模型（★ 绝对不要放进循环）
-        //     加载要几百毫秒，属于"一次性开销"，放进去测的就变成加载速度了。
+        //     OpenVINO 分三步：读模型 → 针对 CPU 编译 → 创建推理请求
+        //     compile_model 第一次要几秒（在编译），但只做一次
         // ==========================================================
-        Ort::Env env(ORT_LOGGING_LEVEL_WARNING, "YoloOnnx");
-        Ort::SessionOptions session_options;
-        Ort::Session session(env, ORT_TSTR(MODEL_PATH), session_options);
+        ov::Core core;
+        auto model    = core.read_model(MODEL_PATH);
+        auto compiled = core.compile_model(model, "CPU");
+        auto infer    = compiled.create_infer_request();
         cout << "模型加载完成" << endl;
 
-        const char* input_names[]  = { "images"  };
-        const char* output_names[] = { "output0" };
-        vector<int64_t> input_shape = { 1, 3, INPUT_HEIGHT, INPUT_WIDTH };
-        auto memory_info = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeDefault);
+        ov::Shape input_shape = { 1, 3, (size_t)INPUT_HEIGHT, (size_t)INPUT_WIDTH };
 
         // ==========================================================
         //  3. 性能测试主循环
@@ -114,23 +104,16 @@ int main() {
             auto b = chrono::high_resolution_clock::now();
 
             // ---------- ② 包 Tensor + 推理 ----------
-            Ort::Value input_tensor = Ort::Value::CreateTensor<float>(
-                memory_info,
-                blob.ptr<float>(),
-                1 * 3 * INPUT_HEIGHT * INPUT_WIDTH,
-                input_shape.data(),
-                input_shape.size());
-
-            auto outputs = session.Run(
-                Ort::RunOptions{ nullptr },
-                input_names, &input_tensor, 1,
-                output_names, 1);
+            ov::Tensor input_tensor(ov::element::f32, input_shape, blob.ptr<float>());
+            infer.set_input_tensor(input_tensor);
+            infer.infer();
 
             auto c = chrono::high_resolution_clock::now();
 
             // ---------- ③ 取结果 + 阈值过滤 + NMS ----------
-            const float* output_data = outputs[0].GetTensorData<float>();
-            auto output_shape = outputs[0].GetTensorTypeAndShapeInfo().GetShape();
+            auto output_tensor = infer.get_output_tensor();
+            const float* output_data = output_tensor.data<float>();
+            ov::Shape output_shape = output_tensor.get_shape();
             int num_boxes = (int)output_shape[2];
 
             // 阈值过滤：每个框只取最高分类别
@@ -145,7 +128,7 @@ int main() {
                         best_c = c2;
                     }
                 }
-                if (best_s > 0.25f) {
+                if (best_s > 0.2f) {
                     Detection det;
                     det.cx       = output_data[0 * num_boxes + i];
                     det.cy       = output_data[1 * num_boxes + i];
@@ -231,8 +214,8 @@ int main() {
                         cv::FONT_HERSHEY_SIMPLEX, 0.6, COLORS[d.class_id], 2);
         }
 
-        cv::imwrite("lane_81_result.jpg", img);
-        cout << "已保存画框结果：lane_81_result.jpg" << endl;
+        cv::imwrite("test_result_ov.jpg", img);
+        cout << "已保存画框结果：test_result_ov.jpg" << endl;
 
     } catch (const exception& e) {
         cout << "出错了：" << e.what() << endl;

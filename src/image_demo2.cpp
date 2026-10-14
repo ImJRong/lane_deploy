@@ -24,7 +24,7 @@
 using namespace std;
 
 // 图片和模型都放在程序同目录，直接用文件名
-const char* IMAGE_PATH = "lane_81.jpg";
+const char* IMAGE_PATH = "test.jpg";
 const char* MODEL_PATH = "best.onnx";
 
 const int INPUT_WIDTH  = 960;
@@ -178,7 +178,7 @@ int main() {
             int m = (int)result.size();
             for (int j = 0; j < m; j++) {
                 if (detectionBox[i].class_id != result[j].class_id) continue;
-                if (iou(detectionBox[i], result[j]) > 0.5) {
+                if (iou(detectionBox[i], result[j]) > 0.4) {
                     keep = false;
                     break;
                 }
@@ -225,8 +225,8 @@ int main() {
         }
 
         // 存图
-        cv::imwrite("lane_81_result.jpg", img);
-        cout << "已保存画框结果：lane_81_result.jpg" << endl;
+        cv::imwrite("test_result.jpg", img);
+        cout << "已保存画框结果：test_result.jpg" << endl;
 
     } catch (const exception& e) {
         cout << "出错了：" << e.what() << endl;
