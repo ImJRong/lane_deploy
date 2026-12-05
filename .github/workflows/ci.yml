@@ -1,0 +1,29 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libopencv-dev libonnxruntime-dev
+          pip install openvino
+
+      - name: 构建
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release \
+            -DOpenVINO_DIR="$(python -c "import openvino,os;print(os.path.dirname(openvino.__file__)+'/cmake')")"
+          cmake --build build -j"$(nproc)"

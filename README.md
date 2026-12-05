@@ -41,8 +41,8 @@
 | 组件 | 版本 | 说明 |
 |---|---|---|
 | OpenCV | 4.10.0 | 图像读写、预处理、可视化 |
-| ONNX Runtime | 1.31.0 | linux-x64 预编译包 |
-| OpenVINO | 2026.4.1 | Runtime 与 ONNX Frontend |
+| ONNX Runtime | 1.31.0 | 系统包或 linux-x64 预编译包 |
+| OpenVINO | 2026.4.1 | Runtime 与 ONNX Frontend，`pip install openvino` |
 | CMake | ≥ 3.16 | 构建 |
 | 编译器 | 支持 C++17 | GCC / Clang |
 
@@ -52,14 +52,14 @@
 git clone https://github.com/ImJRong/lane_deploy.git
 cd lane_deploy
 
-cmake -B build -DCMAKE_BUILD_TYPE=Release \
-  -DORT_ROOT=$HOME/onnxruntime-linux-x64-1.31.0 \
-  -DOpenVINO_DIR=$(python3 -c "import openvino,os;print(os.path.dirname(openvino.__file__)+'/cmake')")
+sudo apt install libopencv-dev libonnxruntime-dev
+pip install openvino
 
+cmake -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j
 ```
 
-`ORT_ROOT` 与 `OpenVINO_DIR` 在 `CMakeLists.txt` 中设有开发机默认值，路径一致时可省略。取值非法时构建在配置阶段终止并输出正确取法。
+依赖默认按系统安装位置与 pip 包查找。ONNX Runtime 使用解压包、或 OpenVINO 装在别处时，用 `-DORT_ROOT=<解压目录>`、`-DOpenVINO_DIR=<openvino/cmake>` 覆盖；路径无效时配置阶段终止并给出取值方法。
 
 产物输出到 `build/bin/`，源码目录不产生中间文件。
 
