@@ -5,6 +5,8 @@
 ![OpenVINO](https://img.shields.io/badge/OpenVINO-2026.4.1-0B6EFD)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
+*C++17 lane detection for ONNX Runtime and OpenVINO, benchmarked on CPU and iGPU in FP32 and INT8.*
+
 自训练 YOLOv8n 车道线检测模型（单类 lane，输入 640×640）的 C++ 推理工程。同一套前后处理分别对接 ONNX Runtime 与 OpenVINO，用于对比推理引擎、计算设备、数值精度三个变量对吞吐的影响。
 
 运行平台为 WSL2 Ubuntu（x86_64），不包含 RK3588 板端实现。
