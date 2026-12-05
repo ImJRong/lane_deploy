@@ -1,6 +1,25 @@
-CMakeCache.txt
+# 构建目录与 CMake 中间文件
+build/
 CMakeFiles/
+CMakeCache.txt
 cmake_install.cmake
 Makefile
-app
+compile_commands.json
+
+# 可执行文件（CMake 生成，不入库）
+/lane_ort
+/lane_ov
+/lane_fps_ort
+/lane_fps_ov
+/lane_fps_mt_ov
+/lane_bench_ov
+/lane_prof_ov
+
+# 编辑器配置
 .vscode/
+.idea/
+*.swp
+
+# 运行产生的视频
+output/*.mp4
+output/*.avi

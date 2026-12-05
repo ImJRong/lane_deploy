@@ -1,17 +1,19 @@
 # 车道线检测模型 C++ 部署
 
-自训练的 YOLOv8n 车道线模型（单类 lane，输入 640×640），在 WSL2 Ubuntu 上用 C++ 推理。
-对比 ONNX Runtime 和 OpenVINO 两个引擎，覆盖 CPU 与核显两种设备、FP32 与 INT8 两种精度。
+![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
+![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.31.0-005CED)
+![OpenVINO](https://img.shields.io/badge/OpenVINO-2026.4.1-0B6EFD)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-## 效果
+自训练 YOLOv8n 车道线检测模型（单类 lane，输入 640×640）的 C++ 推理工程。同一套前后处理分别对接 ONNX Runtime 与 OpenVINO，用于对比推理引擎、计算设备、数值精度三个变量对吞吐的影响。
+
+运行平台为 WSL2 Ubuntu（x86_64），不包含 RK3588 板端实现。
 
 ![检测结果](output/lane_result_ort.jpg)
 
-## 实测性能
+## 性能
 
-环境 WSL2 Ubuntu、Intel i5-12500H，输入 640×640，conf=0.25、iou=0.5。
-测试用 20 秒视频（599 帧），跳过前 30 帧预热，统计后 500 帧取平均。
-「纯处理」指读帧之后的预处理、推理、后处理三段，不含视频解码和显示。
+测试条件：Intel i5-12500H（Iris Xe 核显），输入 640×640，conf=0.25，iou=0.5，20 秒视频共 599 帧，跳过前 30 帧预热，统计后 500 帧均值。单帧耗时为预处理、推理、后处理三段之和，不含解码与显示。
 
 | 引擎 | 设备 | 精度 | 单帧耗时 | 帧率 | NMS 后框数 |
 |---|---|---|---|---|---|
@@ -22,85 +24,124 @@
 | OpenVINO | 核显 | FP32 | 14.37 ms | 69.6 FPS | 7.77 |
 | OpenVINO | 核显 | INT8 | 18.66 ms | 53.6 FPS | 7.21 |
 
-核显两行只有 OpenVINO，ONNX Runtime 在 WSL 里访问不到 Intel 核显。
-耗时和帧率互为倒数，核显两行的耗时是按帧率折算的。核显数据连跑 3 遍取稳定值。
+- 核显仅测 OpenVINO：ONNX Runtime 在 WSL 下无 Intel GPU provider。
+- 核显两行的耗时由帧率折算，取三次独立运行的稳定值。
 
-三条结论：
+结论：
 
-换设备最有效。OpenVINO 加 FP32，从 CPU 的 24.13 换到核显的 69.6，2.9 倍。模型和代码都没动，只改了配置里的 device。
+1. 设备是影响吞吐的首要变量。精度同为 FP32 时，CPU 24.13 FPS 提升至核显 69.6 FPS，2.9 倍，模型与代码不变。
+2. INT8 量化的效果随引擎与设备变化，无统一收益：ONNX Runtime + CPU 25.37 → 16.55 FPS（−35%），OpenVINO + CPU 24.13 → 36.54 FPS（+51%），OpenVINO + 核显 69.6 → 53.6 FPS（−23%）。
+3. 引擎差异在精度与结果层面可忽略：FP32 下两者 NMS 后框数一致（7.77），速度差 5%；量化后为 7.13 与 7.21，约 8% 的召回下降由量化引入。
+4. 读帧线程化的收益有限：端到端 31.14 → 31.83 FPS（+2.2%），不作为优化方向。
 
-量化不一定提速。同一个 FP32 模型转成 INT8 后：ONNX Runtime 在 CPU 上从 25.37 掉到 16.55，慢 35%；OpenVINO 在 CPU 上从 24.13 涨到 36.54，快 51%；OpenVINO 在核显上从 69.6 掉到 53.6，慢 23%。同一个动作，三个方向。
+## 环境要求
 
-引擎不影响结果。FP32 下两个引擎的 NMS 后框数完全一致，都是 7.77，速度差 5%。量化后降到 7.13 和 7.21，约 8% 的精度损失，是量化带来的。
+| 组件 | 版本 | 说明 |
+|---|---|---|
+| OpenCV | 4.10.0 | 图像读写、预处理、可视化 |
+| ONNX Runtime | 1.31.0 | linux-x64 预编译包 |
+| OpenVINO | 2026.4.1 | Runtime 与 ONNX Frontend |
+| CMake | ≥ 3.16 | 构建 |
+| 编译器 | 支持 C++17 | GCC / Clang |
 
-多线程读帧收益很小。把读帧拆到独立线程后，端到端从 31.14 涨到 31.83 FPS，只快 2.2%。
-
-**核显上 INT8 为什么慢，做过排查，但没定位到原因。**&#8203; 试过的方法：
-
-- 用 `get_profiling_info()` 取逐层耗时，只能算到算子执行层的差异，剩下的 GPU 侧开销拆不开
-- 用分段计时逐段对比，但同一段代码在不同次运行里波动过大（同一行 `blobFromImage` 测出 1.9 ms 到 4.8 ms），这套计时在本机不可复现，数据不能用来归因
-- 试过 OpenVINO 的 `queue_throttle` 属性，预处理耗时没有变化
-- 把计时器从 `high_resolution_clock` 换成 `steady_clock`，结果同样不变
-
-最后只保留了可以复现的总耗时差，原因一栏留空。
-
-## 怎么跑
-
-需要 OpenCV、ONNX Runtime 1.31.0、OpenVINO。路径在 `CMakeLists.txt` 里写死，换机器要改 `ORT_ROOT` 和 `OpenVINO_DIR`。
+## 构建
 
 ```bash
-cmake . && make
+git clone https://github.com/ImJRong/lane_deploy.git
+cd lane_deploy
 
-./lane_fps_ort     # ONNX Runtime 版，跑视频测帧率
-./lane_fps_ov      # OpenVINO 版，同上
-./lane_ort         # ONNX Runtime 版，单图检测
-./lane_ov          # OpenVINO 版，同上
+cmake -B build -DCMAKE_BUILD_TYPE=Release \
+  -DORT_ROOT=$HOME/onnxruntime-linux-x64-1.31.0 \
+  -DOpenVINO_DIR=$(python3 -c "import openvino,os;print(os.path.dirname(openvino.__file__)+'/cmake')")
+
+cmake --build build -j
 ```
 
-模型和视频按下面的路径放好。跑视频时按 Q 或 Esc 退出。
-`make` 还会编译出 `lane_fps_mt_ov`（多线程读帧）、`lane_bench_ov`（单图循环）、`lane_prof_ov`（逐层耗时剖析），这三个是调试用的。
+`ORT_ROOT` 与 `OpenVINO_DIR` 在 `CMakeLists.txt` 中设有开发机默认值，路径一致时可省略。取值非法时构建在配置阶段终止并输出正确取法。
+
+产物输出到 `build/bin/`，源码目录不产生中间文件。
+
+## 运行
+
+| 可执行文件 | 引擎 | 用途 |
+|---|---|---|
+| `lane_ort` | ONNX Runtime | 单图检测，结果写入 `output/` |
+| `lane_ov` | OpenVINO | 单图检测，结果写入 `output/` |
+| `lane_fps_ort` | ONNX Runtime | 视频帧率统计 |
+| `lane_fps_ov` | OpenVINO | 视频帧率统计 |
+| `lane_fps_mt_ov` | OpenVINO | 视频帧率统计，读帧独立线程 |
+| `lane_bench_ov` | OpenVINO | 单图循环 500 轮基准 |
+| `lane_prof_ov` | OpenVINO | 逐层耗时剖析 |
+
+```bash
+./build/bin/lane_ort
+./build/bin/lane_fps_ov
+```
+
+程序按当前工作目录解析 `config.json`、模型与数据的相对路径，需在仓库根目录执行。视频窗口按 Q 或 Esc 退出。后三个目标为调试工具，不参与结论数据。
 
 ## 配置
 
-参数都写在 `config.json` 里，改完直接重跑，不用重新编译。
+运行参数集中在 `config.json`，修改后无需重新编译。
 
-| 字段 | 说明 |
-|---|---|
-| `model_ort` / `model_ov` | 两个引擎各自的模型路径 |
-| `device` | 推理设备，CPU 或 GPU |
-| `image` / `video` | 单图版和视频版的输入 |
-| `input_width` / `input_height` | 模型输入尺寸，必须和导出时一致 |
-| `conf_thres` | 分数阈值，低于它的框丢掉 |
-| `iou_thres` | NMS 的去重阈值 |
-| `skip_frames` | 视频开头跳过几帧，避开热身 |
-| `count_frames` | 统计多少帧，固定住才能横向比较 |
-| `class_names` | 类别名，数量就是类别数 |
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `model_ort` / `model_ov` | string | 两引擎各自的模型路径 |
+| `device` | string | 推理设备，`CPU` 或 `GPU` |
+| `image` / `video` | string | 单图与视频输入 |
+| `input_width` / `input_height` | int | 模型输入尺寸，须与导出时一致 |
+| `conf_thres` | float | 分数阈值 |
+| `iou_thres` | float | NMS 去重阈值 |
+| `skip_frames` | int | 视频开头跳过的预热帧数 |
+| `count_frames` | int | 参与统计的帧数 |
+| `class_names` | array | 类别名，长度即类别数 |
 
-模型路径分两个，因为 ORT 读不了 .xml。共用一个字段的话，切换引擎时会直接报错。
+模型路径分列两个字段：ONNX Runtime 无法读取 OpenVINO 的 `.xml`。
 
-## 文件说明
+## 目录结构
 
-| 路径 | 内容 |
-|---|---|
-| src/lane_fps_test_ort.cpp | ONNX Runtime 版，跑视频统计帧率和框数 |
-| src/lane_fps_test_ov.cpp | OpenVINO 版，同上 |
-| src/lane_ort.cpp | ONNX Runtime 版，单图检测并存结果图 |
-| src/lane_ov.cpp | OpenVINO 版，同上 |
-| src/lane_fps_mt_ov.cpp | 读帧独立线程的版本 |
-| src/lane_bench_ov.cpp | 单图循环 500 轮 |
-| src/lane_prof_ov.cpp | 逐层耗时剖析 |
-| src/config.hpp | 读配置的封装，定义 Config 结构体 |
-| src/json.hpp | 读 JSON 用的库，单文件无依赖 |
-| src/useless/ | 早期版本，不参与编译 |
-| models/lane_model.onnx | 原始模型，FP32，两个引擎共用 |
-| models/lane_ort_int8.onnx | ONNX Runtime 量化版 |
-| models/lane_ov_int8.xml | OpenVINO 量化版，需要同目录的 .bin 文件 |
-| data/lane_test.mp4 | 测试视频 |
-| data/lane_test.jpg | 测试图片 |
-| tools/quant_for_ov.py | 用 NNCF 把 ONNX 量化成 OpenVINO 格式 |
-| config.json | 所有运行参数 |
-| CMakeLists.txt | 编译配置 |
+```
+lane_deploy/
+├── CMakeLists.txt          # 构建配置
+├── config.json             # 运行参数
+├── src/
+│   ├── lane_ort.cpp        # 单图检测，ONNX Runtime
+│   ├── lane_ov.cpp         # 单图检测，OpenVINO
+│   ├── lane_fps_ort.cpp    # 视频帧率，ONNX Runtime
+│   ├── lane_fps_ov.cpp     # 视频帧率，OpenVINO
+│   ├── lane_fps_mt_ov.cpp  # 视频帧率，读帧独立线程
+│   ├── lane_bench_ov.cpp   # 单图循环基准
+│   ├── lane_prof_ov.cpp    # 逐层耗时剖析
+│   ├── config.hpp          # 配置读取与 Config 结构体
+│   ├── json.hpp            # 单文件 JSON 库
+│   └── stb_image*.h        # 单文件图像编解码
+├── models/                 # FP32 / INT8 模型
+├── data/                   # 测试图与测试视频
+├── output/                 # 检测结果图
+└── tools/
+    └── quant_for_ov.py     # NNCF 训练后量化，ONNX → OpenVINO INT8
+```
 
-## 模型来源
+## 模型
 
-在 Cityscapes 之外自采的 94 张车道线图片上，用 yolov8n 迁移学习训练，50 轮，单类。导出 ONNX 时 imgsz 必须和训练一致，都是 640。
+yolov8n，单类，迁移学习 50 轮。训练集为 Cityscapes 之外自采的 94 张车道线图像。导出 ONNX 时 `imgsz` 与训练一致，为 640。
+
+INT8 模型由 `tools/quant_for_ov.py` 调用 NNCF 对 ONNX 做训练后量化生成。
+
+## 已知限制
+
+- 核显上 INT8 慢于 FP32，原因未定位，仅保留可复现的总耗时差。
+- 训练后量化造成约 8% 的召回下降（NMS 后框数 7.77 → 7.13 / 7.21）。
+- 预处理为直接 resize 而非 letterbox，框坐标按缩放比例回算；输入宽高比与 1:1 差异较大时精度下降。
+- 测试视频 39.7 MB，占仓库体积一半以上，克隆成本偏高。
+
+### 核显 INT8 排查记录
+
+- `get_profiling_info()` 取逐层耗时，仅能定位算子执行层差异，GPU 侧开销无法拆分。
+- 分段计时不可复现：同一行 `blobFromImage` 在不同运行中测得 1.9–4.8 ms，数据不能用于归因。
+- OpenVINO `queue_throttle` 属性对预处理耗时无影响。
+- 计时器由 `high_resolution_clock` 改为 `steady_clock`，结果不变。
+
+## 许可
+
+[MIT](LICENSE)
