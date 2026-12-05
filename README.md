@@ -1,5 +1,6 @@
 # 车道线检测模型 C++ 部署
 
+[![CI](https://github.com/ImJRong/lane_deploy/actions/workflows/ci.yml/badge.svg)](https://github.com/ImJRong/lane_deploy/actions/workflows/ci.yml)
 ![C++17](https://img.shields.io/badge/C%2B%2B-17-blue)
 ![ONNX Runtime](https://img.shields.io/badge/ONNX%20Runtime-1.31.0-005CED)
 ![OpenVINO](https://img.shields.io/badge/OpenVINO-2026.4.1-0B6EFD)
